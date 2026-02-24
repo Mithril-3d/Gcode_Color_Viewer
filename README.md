@@ -1,5 +1,7 @@
 # G-Code Color Viewer
 
+![Single](assets/Single.png) ![Dual](assets/Dual.png) ![Triple](assets/Triple.png)
+
 G-Code Color Viewerは、3Dプリンター用のGコードファイルを読み込み、特に **2色/3色共押出フィラメント（Dual/Triple Color Co-extrusion Filament）** や **シルク（Silk）・マット（Matte）・透明（Transparent）などの特殊素材** の見え方を3D空間上でシミュレーションできる高速プレビューツールです。
 
 ## 主な機能 (Features)
@@ -16,6 +18,11 @@ G-Code Color Viewerは、3Dプリンター用のGコードファイルを読み�
     *   **Normal（ノーマル）**: 一般的なPLAなどの標準的なプラスチックの質感。
 *   **ライティング調整**: 「Brightness（明るさ）」スライダーで、マテリアルの白飛びを抑えつつ全体の明るさを微調整できます。
 *   **高度なG-codeパース**: 通常のスライサーに加えて、g-coordinatorなどが出力する相対座標（`G91`）を用いた複雑な移動にも対応しています。
+
+## 動作確認済み G-code 作成ソフト
+
+*   **g-coordinator** (自作G-codeを含む)
+*   **PrusaSlicer v2.9.4**
 
 ## 使い方 (Usage)
 
