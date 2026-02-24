@@ -1,6 +1,8 @@
 # G-Code Color Viewer
 
-![Single](assets/Single.png) ![Dual](assets/Dual.png) ![Triple](assets/Triple.png)
+| Single (単色) | Dual (2色) | Triple (3色) |
+|:---:|:---:|:---:|
+| ![Single](assets/Single.png) | ![Dual](assets/Dual.png) | ![Triple](assets/Triple.png) |
 
 G-Code Color Viewerは、3Dプリンター用のGコードファイルを読み込み、特に **2色/3色共押出フィラメント（Dual/Triple Color Co-extrusion Filament）** や **シルク（Silk）・マット（Matte）・透明（Transparent）などの特殊素材** の見え方を3D空間上でシミュレーションできる高速プレビューツールです。
 
