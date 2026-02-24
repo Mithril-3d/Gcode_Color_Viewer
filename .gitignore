@@ -1,0 +1,18 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# PyInstaller
+build/
+dist/
+*.spec
+
+# Distribution / packaging
+Gcode_Color_Viewer_Release/
+*.zip
+
+# Virtual environments
+venv/
+env/
+ENV/
