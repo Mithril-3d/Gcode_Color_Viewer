@@ -16,7 +16,7 @@ const VERTEX_SHADER = /* glsl */ `
   varying vec3 vFlatNormalEye;
   varying vec3 vTangentEye;
   varying vec2 vNozzleVec;
-  varying float vWorldZ;
+  varying vec3 vWorldPos;
 
   void main() {
     vNormalEye = normalize(normalMatrix * normal);
@@ -26,7 +26,7 @@ const VERTEX_SHADER = /* glsl */ `
     vTangentEye = normalize(normalMatrix * pathTangent);
 
     vNozzleVec = aNozzleVec;
-    vWorldZ = position.z;
+    vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
 
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
@@ -46,37 +46,41 @@ const FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vFlatNormalEye;
   varying vec3 vTangentEye;
   varying vec2 vNozzleVec;
-  varying float vWorldZ;
+  varying vec3 vWorldPos;
 
   void main() {
-    if (vWorldZ > uMaxZ) discard;
+    if (vWorldPos.z > uMaxZ) discard;
 
     vec3 baseColor = uColor0;
     if (uMode > 0) {
-      float angle = degrees(atan(vNozzleVec.y, vNozzleVec.x));
+      // Combine world-space horizontal view direction (camera -> surface) with
+      // horizontal wall normal so viewing from right shows Color 1 uniformly,
+      // viewing from left shows Color 2 uniformly, and front waves shift smoothly.
+      vec2 viewXY = cameraPosition.xy - vWorldPos.xy;
+      float vLen = length(viewXY);
+      vec2 vDir = vLen > 1e-4 ? (viewXY / vLen) : vec2(0.0, -1.0);
+      vec2 nDir = length(vNozzleVec) > 1e-4 ? normalize(vNozzleVec) : vDir;
+      vec2 effDir = normalize(vDir * 0.75 + nDir * 0.25);
+
+      float angle = degrees(atan(effDir.y, effDir.x));
       if (angle < 0.0) angle += 360.0;
       float shifted = mod(angle - uRotation + 360.0, 360.0);
 
       if (uMode == 1) {
-        if (shifted >= 90.0 && shifted < 270.0) {
-          baseColor = uColor1;
-        } else {
-          baseColor = uColor0;
-        }
+        // Smooth transition across the 90° and 270° boundaries
+        float w1 = smoothstep(84.0, 96.0, shifted) * (1.0 - smoothstep(264.0, 276.0, shifted));
+        baseColor = mix(uColor0, uColor1, w1);
       } else {
-        if (shifted >= 90.0 && shifted < 210.0) {
-          baseColor = uColor1;
-        } else if (shifted >= 210.0 && shifted < 330.0) {
-          baseColor = uColor2;
-        } else {
-          baseColor = uColor0;
-        }
+        float w1 = smoothstep(84.0, 96.0, shifted) * (1.0 - smoothstep(204.0, 216.0, shifted));
+        float w2 = smoothstep(204.0, 216.0, shifted) * (1.0 - smoothstep(324.0, 336.0, shifted));
+        float w0 = clamp(1.0 - w1 - w2, 0.0, 1.0);
+        baseColor = uColor0 * w0 + uColor1 * w1 + uColor2 * w2;
       }
     }
 
     // Distance-adaptive anti-moire: when a single screen pixel spans a large fraction
     // of the 0.2mm layer pitch, blend bead normal toward the smooth horizontal wall normal.
-    float pixelZ = fwidth(vWorldZ);
+    float pixelZ = fwidth(vWorldPos.z);
     float moireBlend = smoothstep(0.035, 0.16, pixelZ);
     vec3 nRaw = normalize(mix(normalize(vNormalEye), normalize(vFlatNormalEye), moireBlend));
     vec3 n = gl_FrontFacing ? nRaw : -nRaw;
@@ -288,7 +292,9 @@ export class GcodeViewer3D {
     }
 
     const segments = 6;
-    const layerH = 0.23;
+    // For a 6-sided bead, max |sin(60°)| = 0.866; layerH = 0.26 ensures actual Z height
+    // (0.26 * 0.866 = 0.225mm) overlaps the 0.20mm layer pitch with zero gaps.
+    const layerH = 0.26;
     const halfH = layerH * 0.5;
 
     // Pre-calculate total vertices & indices for zero-GC TypedArray allocation
