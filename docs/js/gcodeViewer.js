@@ -134,7 +134,7 @@ export class GcodeViewer3D {
     const width = container.clientWidth || 800;
     const height = container.clientHeight || 600;
 
-    this.camera = new THREE.PerspectiveCamera(45, width / height, 0.5, 4000);
+    this.camera = new THREE.PerspectiveCamera(45, width / height, 2.0, 2000);
     this.camera.up.set(0, 0, 1);
     this.camera.position.set(125, -140, 140);
 
@@ -289,16 +289,21 @@ export class GcodeViewer3D {
       return { triangles: 0, vertices: 0 };
     }
 
-    // 4-sided rectangular bead (45°, 135°, 225°, 315°):
-    // Produces a single tall vertical outer wall (0.32 * sin(45°) = 0.226mm > 0.20mm pitch)
-    // with identical Y on top & bottom edges, eliminating sub-pixel horizontal cracks.
-    const segments = 4;
-    const layerH = 0.32;
-    const halfH = layerH * 0.5;
+    // 6-vertex chamfered bead profile (rFactor, zOffset, normalR, normalZ, sideSign):
+    // Outer wall spans z = [-0.102, +0.102] at r = +1.0 (overlaps 0.20mm pitch by 0.004mm
+    // so zero white gaps), while top/bottom caps sit strictly inward at r = 0 so they NEVER
+    // intersect or Z-fight with the outer wall.
+    const profile = [
+      { r:  1.0, z: -0.102, nr:  0.96, nz: -0.28, s:  1.0 }, // 0: outer bottom
+      { r:  1.0, z:  0.102, nr:  0.96, nz:  0.28, s:  1.0 }, // 1: outer top
+      { r:  0.0, z:  0.102, nr:  0.00, nz:  1.00, s:  1.0 }, // 2: top ridge (inward)
+      { r: -1.0, z:  0.102, nr: -0.96, nz:  0.28, s: -1.0 }, // 3: inner top
+      { r: -1.0, z: -0.102, nr: -0.96, nz: -0.28, s: -1.0 }, // 4: inner bottom
+      { r:  0.0, z: -0.102, nr:  0.00, nz: -1.00, s: -1.0 }, // 5: bottom ridge (inward)
+    ];
+    const segments = profile.length;
 
     // Build each extrusion segment independently using its own exact direction vector.
-    // This completely eliminates 90-degree corner twisting and inner-wall bleed-through
-    // on long straight walls (like flat vase backs).
     let totalSegs = 0;
     for (let p = 0; p < paths.length; p++) {
       const nPts = paths[p].widths.length;
@@ -317,16 +322,6 @@ export class GcodeViewer3D {
     const nozzleVecs = new Float32Array(totalVerts * 2);
     const pathTangents = new Float32Array(totalVerts * 2);
     const indices = new Uint32Array(totalIndices);
-
-    const cosA = new Float32Array(segments);
-    const sinA = new Float32Array(segments);
-    const angA = new Float32Array(segments);
-    for (let j = 0; j < segments; j++) {
-      const a = ((j + 0.5) / segments) * Math.PI * 2;
-      angA[j] = a;
-      cosA[j] = Math.cos(a);
-      sinA[j] = Math.sin(a);
-    }
 
     let minX = Infinity, minY = Infinity, minZ = Infinity;
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -361,17 +356,16 @@ export class GcodeViewer3D {
         // right = cross(dir, (0, 0, 1)) = (dy, -dx, 0)
         let rx = dy;
         let ry = -dx;
-        let rz = 0;
         const rLen = Math.hypot(rx, ry);
         if (rLen >= 1e-4) {
           rx /= rLen; ry /= rLen;
         } else {
-          rx = 1; ry = 0; rz = 0;
+          rx = 1; ry = 0;
         }
 
         // up_vec = cross(right, dir)
-        let ux = ry * dz - rz * dy;
-        let uy = rz * dx - rx * dz;
+        let ux = ry * dz;
+        let uy = -rx * dz;
         let uz = rx * dy - ry * dx;
         const uLen = Math.hypot(ux, uy, uz);
         if (uLen >= 1e-4) {
@@ -380,11 +374,10 @@ export class GcodeViewer3D {
           ux = 0; uy = 0; uz = 1;
         }
 
-        // Scale radius by sqrt(2) so +/- cos(45°) matches full extrusion width
         const wAvg = 0.5 * (widths[i] + widths[i + 1]);
-        let rad = wAvg * 0.5 * Math.SQRT2;
-        if (rad < 0.07) rad = 0.07;
-        else if (rad > 0.56) rad = 0.56;
+        let rad = wAvg * 0.5;
+        if (rad < 0.05) rad = 0.05;
+        else if (rad > 0.4) rad = 0.4;
 
         const baseVertex = vCursor;
 
@@ -395,16 +388,13 @@ export class GcodeViewer3D {
           const pz = k === 0 ? z0 : z1;
 
           for (let j = 0; j < segments; j++) {
-            const rc = rad * cosA[j];
-            const hs = halfH * sinA[j];
+            const pf = profile[j];
+            const rc = rad * pf.r;
+            const hs = pf.z;
 
-            const offX = rx * rc + ux * hs;
-            const offY = ry * rc + uy * hs;
-            const offZ = rz * rc + uz * hs;
-
-            const vx = px + offX;
-            const vy = py + offY;
-            const vz = pz + offZ;
+            const vx = px + rx * rc + ux * hs;
+            const vy = py + ry * rc + uy * hs;
+            const vz = pz + uz * hs;
 
             if (vx < minX) minX = vx; if (vx > maxX) maxX = vx;
             if (vy < minY) minY = vy; if (vy > maxY) maxY = vy;
@@ -415,14 +405,16 @@ export class GcodeViewer3D {
             positions[v3 + 1] = vy;
             positions[v3 + 2] = vz;
 
-            const nLen = Math.hypot(offX, offY, offZ) || 1.0;
-            normals[v3] = offX / nLen;
-            normals[v3 + 1] = offY / nLen;
-            normals[v3 + 2] = offZ / nLen;
+            const nx = rx * pf.nr + ux * pf.nz;
+            const ny = ry * pf.nr + uy * pf.nz;
+            const nz = uz * pf.nz;
+            const nLen = Math.hypot(nx, ny, nz) || 1.0;
+            normals[v3] = nx / nLen;
+            normals[v3 + 1] = ny / nLen;
+            normals[v3 + 2] = nz / nLen;
 
-            const sideSign = cosA[j] >= 0 ? 1.0 : -1.0;
-            const wallNx = rx * sideSign;
-            const wallNy = ry * sideSign;
+            const wallNx = rx * pf.s;
+            const wallNy = ry * pf.s;
             flatNormals[v3] = wallNx;
             flatNormals[v3 + 1] = wallNy;
             flatNormals[v3 + 2] = 0.0;
