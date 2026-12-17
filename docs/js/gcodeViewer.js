@@ -279,8 +279,8 @@ export class GcodeViewer3D {
       return { triangles: 0, vertices: 0 };
     }
 
-    const segments = 4;
-    const layerH = 0.2;
+    const segments = 6;
+    const layerH = 0.23;
     const halfH = layerH * 0.5;
 
     // Pre-calculate total vertices & indices for zero-GC TypedArray allocation
