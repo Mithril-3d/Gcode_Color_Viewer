@@ -354,10 +354,10 @@ async function loadGcodeContent(text, fileName) {
 async function loadSampleGcode() {
   elLoading.classList.remove('hidden');
   try {
-    const res = await fetch('./samples/test_gcode.gcode');
+    const res = await fetch('./samples/wave_vase.gcode');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const text = await res.text();
-    await loadGcodeContent(text, 'test_gcode.gcode (Sample)');
+    await loadGcodeContent(text, 'Wave Vase (Sample)');
   } catch (err) {
     elStatusFile.textContent = `Sample load failed: ${err.message}`;
     elLoading.classList.add('hidden');
