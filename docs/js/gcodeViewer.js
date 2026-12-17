@@ -16,7 +16,7 @@ const VERTEX_SHADER = /* glsl */ `
   varying vec3 vFlatNormalEye;
   varying vec3 vTangentEye;
   varying vec2 vNozzleVec;
-  varying vec3 vWorldPos;
+  varying float vWorldZ;
 
   void main() {
     vNormalEye = normalize(normalMatrix * normal);
@@ -26,7 +26,7 @@ const VERTEX_SHADER = /* glsl */ `
     vTangentEye = normalize(normalMatrix * pathTangent);
 
     vNozzleVec = aNozzleVec;
-    vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+    vWorldZ = position.z;
 
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
@@ -46,41 +46,39 @@ const FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vFlatNormalEye;
   varying vec3 vTangentEye;
   varying vec2 vNozzleVec;
-  varying vec3 vWorldPos;
+  varying float vWorldZ;
 
   void main() {
-    if (vWorldPos.z > uMaxZ) discard;
+    if (vWorldZ > uMaxZ) discard;
 
     vec3 baseColor = uColor0;
     if (uMode > 0) {
-      // Combine world-space horizontal view direction (camera -> surface) with
-      // horizontal wall normal so viewing from right shows Color 1 uniformly,
-      // viewing from left shows Color 2 uniformly, and front waves shift smoothly.
-      vec2 viewXY = cameraPosition.xy - vWorldPos.xy;
-      float vLen = length(viewXY);
-      vec2 vDir = vLen > 1e-4 ? (viewXY / vLen) : vec2(0.0, -1.0);
-      vec2 nDir = length(vNozzleVec) > 1e-4 ? normalize(vNozzleVec) : vDir;
-      vec2 effDir = normalize(vDir * 0.75 + nDir * 0.25);
-
-      float angle = degrees(atan(effDir.y, effDir.x));
+      // Purely physical world-space XY co-extrusion angle (Z-axis rotation in nozzle).
+      // Independent of camera angle so each bead splits cleanly into 2 or 3 colors.
+      float angle = degrees(atan(vNozzleVec.y, vNozzleVec.x));
       if (angle < 0.0) angle += 360.0;
       float shifted = mod(angle - uRotation + 360.0, 360.0);
 
       if (uMode == 1) {
-        // Smooth transition across the 90° and 270° boundaries
-        float w1 = smoothstep(84.0, 96.0, shifted) * (1.0 - smoothstep(264.0, 276.0, shifted));
-        baseColor = mix(uColor0, uColor1, w1);
+        if (shifted >= 90.0 && shifted < 270.0) {
+          baseColor = uColor1;
+        } else {
+          baseColor = uColor0;
+        }
       } else {
-        float w1 = smoothstep(84.0, 96.0, shifted) * (1.0 - smoothstep(204.0, 216.0, shifted));
-        float w2 = smoothstep(204.0, 216.0, shifted) * (1.0 - smoothstep(324.0, 336.0, shifted));
-        float w0 = clamp(1.0 - w1 - w2, 0.0, 1.0);
-        baseColor = uColor0 * w0 + uColor1 * w1 + uColor2 * w2;
+        if (shifted >= 90.0 && shifted < 210.0) {
+          baseColor = uColor1;
+        } else if (shifted >= 210.0 && shifted < 330.0) {
+          baseColor = uColor2;
+        } else {
+          baseColor = uColor0;
+        }
       }
     }
 
     // Distance-adaptive anti-moire: when a single screen pixel spans a large fraction
     // of the 0.2mm layer pitch, blend bead normal toward the smooth horizontal wall normal.
-    float pixelZ = fwidth(vWorldPos.z);
+    float pixelZ = fwidth(vWorldZ);
     float moireBlend = smoothstep(0.035, 0.16, pixelZ);
     vec3 nRaw = normalize(mix(normalize(vNormalEye), normalize(vFlatNormalEye), moireBlend));
     vec3 n = gl_FrontFacing ? nRaw : -nRaw;
@@ -291,10 +289,11 @@ export class GcodeViewer3D {
       return { triangles: 0, vertices: 0 };
     }
 
-    const segments = 6;
-    // For a 6-sided bead, max |sin(60°)| = 0.866; layerH = 0.26 ensures actual Z height
-    // (0.26 * 0.866 = 0.225mm) overlaps the 0.20mm layer pitch with zero gaps.
-    const layerH = 0.26;
+    // 4-sided rectangular bead (45°, 135°, 225°, 315°):
+    // Produces a single tall vertical outer wall (0.32 * sin(45°) = 0.226mm > 0.20mm pitch)
+    // with identical Y on top & bottom edges, eliminating sub-pixel horizontal cracks.
+    const segments = 4;
+    const layerH = 0.32;
     const halfH = layerH * 0.5;
 
     // Pre-calculate total vertices & indices for zero-GC TypedArray allocation
@@ -320,7 +319,7 @@ export class GcodeViewer3D {
     const sinA = new Float32Array(segments);
     const angA = new Float32Array(segments);
     for (let j = 0; j < segments; j++) {
-      const a = (j / segments) * Math.PI * 2;
+      const a = ((j + 0.5) / segments) * Math.PI * 2;
       angA[j] = a;
       cosA[j] = Math.cos(a);
       sinA[j] = Math.sin(a);
@@ -385,9 +384,10 @@ export class GcodeViewer3D {
           ux = 0; uy = 0; uz = 1;
         }
 
-        let rad = widths[i] * 0.5;
-        if (rad < 0.05) rad = 0.05;
-        else if (rad > 0.4) rad = 0.4;
+        // Scale radius by sqrt(2) so +/- cos(45°) matches full extrusion width
+        let rad = widths[i] * 0.5 * Math.SQRT2;
+        if (rad < 0.07) rad = 0.07;
+        else if (rad > 0.56) rad = 0.56;
 
         const P = Math.atan2(dy, dx);
 
