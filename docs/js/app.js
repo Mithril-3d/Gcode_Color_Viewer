@@ -1,5 +1,5 @@
-import { parseGcodeText } from './gcodeParser.js?v=12';
-import { GcodeViewer3D } from './gcodeViewer.js?v=12';
+import { parseGcodeText } from './gcodeParser.js?v=13';
+import { GcodeViewer3D } from './gcodeViewer.js?v=13';
 
 const PRESETS = {
   Single: [
@@ -64,8 +64,10 @@ const I18N = {
     colorLabels: {
       1: ['Color 1'],
       2: ['Color 1 (Right)', 'Color 2 (Left)'],
-      3: ['Color 1 (Bottom Right)', 'Color 2 (Top)', 'Color 3 (Bottom Left)'],
+      3: ['Color 1 (Top Right)', 'Color 2 (Top Left)', 'Color 3 (Bottom)'],
     },
+    bgcodeError: 'Binary G-code (.bgcode) is not supported. Please disable Binary G-code in your slicer and export as text .gcode.',
+    emptyError: 'No extrusion paths found in this file.',
     localNote: '100% client-side · No data uploaded',
   },
   ja: {
@@ -87,8 +89,10 @@ const I18N = {
     colorLabels: {
       1: ['カラー 1'],
       2: ['カラー 1 (右)', 'カラー 2 (左)'],
-      3: ['カラー 1 (右下)', 'カラー 2 (上)', 'カラー 3 (左下)'],
+      3: ['カラー 1 (右上)', 'カラー 2 (左上)', 'カラー 3 (下)'],
     },
+    bgcodeError: 'バイナリ G-code (.bgcode) は未対応です。スライサーでバイナリ出力を OFF にしてテキスト .gcode で書き出してください。',
+    emptyError: '押出パスが見つかりませんでした。',
     localNote: '完全ローカル処理・データ送信なし',
   },
 };
@@ -253,14 +257,15 @@ function renderColorPickers() {
 
 function makeSwatchSvg(mode, colors) {
   const hexes = colors.map(rgbToHex);
+  const stroke = 'rgba(128,128,128,0.45)';
   if (mode === 'Single') {
-    return `<svg viewBox="0 0 28 28"><circle cx="14" cy="14" r="12" fill="${hexes[0]}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/></svg>`;
+    return `<svg viewBox="0 0 28 28"><circle cx="14" cy="14" r="12" fill="${hexes[0]}" stroke="${stroke}" stroke-width="1.5"/></svg>`;
   }
   if (mode === 'Dual') {
     return `<svg viewBox="0 0 28 28">
       <path d="M14,2 A12,12 0 0,1 14,26 Z" fill="${hexes[0]}"/>
       <path d="M14,2 A12,12 0 0,0 14,26 Z" fill="${hexes[1]}"/>
-      <circle cx="14" cy="14" r="12" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
+      <circle cx="14" cy="14" r="12" fill="none" stroke="${stroke}" stroke-width="1.5"/>
     </svg>`;
   }
   // Triple: 120 deg sectors
@@ -268,7 +273,7 @@ function makeSwatchSvg(mode, colors) {
     <path d="M14,14 L24.39,20 A12,12 0 0,0 14,2 Z" fill="${hexes[0]}"/>
     <path d="M14,14 L14,2 A12,12 0 0,0 3.61,20 Z" fill="${hexes[1]}"/>
     <path d="M14,14 L3.61,20 A12,12 0 0,0 24.39,20 Z" fill="${hexes[2]}"/>
-    <circle cx="14" cy="14" r="12" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
+    <circle cx="14" cy="14" r="12" fill="none" stroke="${stroke}" stroke-width="1.5"/>
   </svg>`;
 }
 
@@ -322,33 +327,52 @@ async function loadGcodeContent(text, fileName) {
   // Yield one frame so overlay renders
   await new Promise((r) => requestAnimationFrame(r));
 
-  const t0 = performance.now();
-  const { paths, stats } = parseGcodeText(text);
-  const meshInfo = viewer.setGcodeData(paths, {
-    mode: state.mode,
-    material: state.material,
-    colors: getActiveColors(),
-    rotation: state.rotation,
-    brightness: state.brightness,
-    maxZ: stats.maxZ + 1,
-  });
-  const elapsed = Math.round(performance.now() - t0);
+  try {
+    if (text.startsWith('GCDE') || fileName.toLowerCase().endsWith('.bgcode')) {
+      elStatusFile.textContent = fileName;
+      elStatusStats.textContent = I18N[state.lang].bgcodeError;
+      alert(I18N[state.lang].bgcodeError);
+      return;
+    }
 
-  state.fileName = fileName;
-  state.minZ = stats.minZ;
-  state.maxZ = Math.max(stats.maxZ, 0.2);
-  state.currentMaxZ = state.maxZ + 0.5;
-  state.stats = { ...stats, ...meshInfo, elapsed };
+    const t0 = performance.now();
+    const { paths, stats } = parseGcodeText(text);
+    if (!paths || paths.length === 0) {
+      elStatusFile.textContent = fileName;
+      elStatusStats.textContent = I18N[state.lang].emptyError;
+      return;
+    }
 
-  elZSlider.min = String(state.minZ.toFixed(1));
-  elZSlider.max = String((state.maxZ + 0.5).toFixed(1));
-  elZSlider.step = '0.2';
-  elZSlider.value = String((state.maxZ + 0.5).toFixed(1));
-  elZVal.textContent = `${state.maxZ.toFixed(1)} mm`;
+    const meshInfo = viewer.setGcodeData(paths, {
+      mode: state.mode,
+      material: state.material,
+      colors: getActiveColors(),
+      rotation: state.rotation,
+      brightness: state.brightness,
+      maxZ: stats.maxZ + 1,
+    });
+    const elapsed = Math.round(performance.now() - t0);
 
-  elStatusFile.textContent = fileName;
-  elStatusStats.textContent = `${stats.pathCount.toLocaleString()} paths · ${(meshInfo.triangles / 1000).toFixed(1)}k tris · ${elapsed} ms`;
-  elLoading.classList.add('hidden');
+    state.fileName = fileName;
+    state.minZ = stats.minZ;
+    state.maxZ = Math.max(stats.maxZ, 0.2);
+    state.currentMaxZ = state.maxZ + 0.5;
+    state.stats = { ...stats, ...meshInfo, elapsed };
+
+    elZSlider.min = String(state.minZ.toFixed(1));
+    elZSlider.max = String((state.maxZ + 0.5).toFixed(1));
+    elZSlider.step = '0.2';
+    elZSlider.value = String((state.maxZ + 0.5).toFixed(1));
+    elZVal.textContent = `${state.maxZ.toFixed(1)} mm`;
+
+    elStatusFile.textContent = fileName;
+    elStatusStats.textContent = `${stats.pathCount.toLocaleString()} paths · ${(meshInfo.triangles / 1000).toFixed(1)}k tris · ${elapsed} ms`;
+  } catch (err) {
+    elStatusFile.textContent = fileName;
+    elStatusStats.textContent = `Error: ${err.message}`;
+  } finally {
+    elLoading.classList.add('hidden');
+  }
 }
 
 async function loadSampleGcode() {
