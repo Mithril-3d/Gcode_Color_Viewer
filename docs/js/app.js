@@ -1,5 +1,5 @@
-import { parseGcodeText } from './gcodeParser.js?v=10';
-import { GcodeViewer3D } from './gcodeViewer.js?v=10';
+import { parseGcodeText } from './gcodeParser.js?v=11';
+import { GcodeViewer3D } from './gcodeViewer.js?v=11';
 
 const PRESETS = {
   Single: [
@@ -373,6 +373,7 @@ function handleFile(file) {
 
 function init() {
   viewer = new GcodeViewer3D(elViewport);
+  window.__viewer = viewer;
 
   // Mode buttons
   document.querySelectorAll('.mode-btn').forEach((btn) => {

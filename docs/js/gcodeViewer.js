@@ -60,19 +60,16 @@ const FRAGMENT_SHADER = /* glsl */ `
       float shifted = mod(angle - uRotation + 360.0, 360.0);
 
       if (uMode == 1) {
-        if (shifted >= 90.0 && shifted < 270.0) {
-          baseColor = uColor1;
-        } else {
-          baseColor = uColor0;
-        }
+        // Smooth physical transition across the 90° and 270° co-extrusion seam
+        // (eliminates harsh cow-spot binary banding on shallow waves while keeping
+        // opposite sides of every bead 100% distinct colors)
+        float w1 = smoothstep(72.0, 108.0, shifted) * (1.0 - smoothstep(252.0, 288.0, shifted));
+        baseColor = mix(uColor0, uColor1, w1);
       } else {
-        if (shifted >= 90.0 && shifted < 210.0) {
-          baseColor = uColor1;
-        } else if (shifted >= 210.0 && shifted < 330.0) {
-          baseColor = uColor2;
-        } else {
-          baseColor = uColor0;
-        }
+        float w1 = smoothstep(72.0, 108.0, shifted) * (1.0 - smoothstep(192.0, 228.0, shifted));
+        float w2 = smoothstep(192.0, 228.0, shifted) * (1.0 - smoothstep(312.0, 348.0, shifted));
+        float w0 = clamp(1.0 - w1 - w2, 0.0, 1.0);
+        baseColor = uColor0 * w0 + uColor1 * w1 + uColor2 * w2;
       }
     }
 
@@ -88,16 +85,16 @@ const FRAGMENT_SHADER = /* glsl */ `
     float diff = max(dot(n, l), 0.0);
 
     if (uMaterial == 1) {
-      // Kajiya-Kay anisotropic silk highlight
+      // Kajiya-Kay anisotropic silk highlight (rich glossy sheen across curved waves)
       vec3 h = normalize(l + v);
       float dotTH = dot(normalize(vTangentEye), h);
       float sinTH = sqrt(max(1.0 - dotTH * dotTH, 0.0));
-      float spec = pow(sinTH, 48.0) * 1.35;
+      float spec = pow(sinTH, 22.0) * 1.10;
 
-      vec3 highlightColor = mix(vec3(1.0), baseColor + vec3(0.55), 0.35);
-      vec3 finalColor = baseColor * (0.40 + diff * 0.60) * uBrightness
+      vec3 highlightColor = mix(vec3(1.0), baseColor + vec3(0.4), 0.50);
+      vec3 finalColor = baseColor * (0.46 + diff * 0.54) * uBrightness
                       + highlightColor * spec * uBrightness;
-      finalColor = finalColor / (1.0 + finalColor * 0.22);
+      finalColor = finalColor / (1.0 + finalColor * 0.38);
       gl_FragColor = vec4(finalColor, 1.0);
     } else if (uMaterial == 2) {
       // Matte
@@ -289,19 +286,32 @@ export class GcodeViewer3D {
       return { triangles: 0, vertices: 0 };
     }
 
-    // 6-vertex chamfered bead profile (rFactor, zOffset, normalR, normalZ, sideSign):
-    // Outer wall spans z = [-0.102, +0.102] at r = +1.0 (overlaps 0.20mm pitch by 0.004mm
-    // so zero white gaps), while top/bottom caps sit strictly inward at r = 0 so they NEVER
-    // intersect or Z-fight with the outer wall.
+    // 8-vertex split-ridge bead profile:
+    // - Outer/inner walls span z = [-0.102, +0.102] at r = +/-1.0 (overlaps 0.20mm pitch by 0.004mm)
+    // - Top and bottom ridges at r = 0 are split into separate right (s=+1) and left (s=-1)
+    //   vertices so every single bead splits cleanly into 2 colors when viewed from underneath/above
+    //   and top/bottom caps never intersect or Z-fight with the outer walls.
     const profile = [
       { r:  1.0, z: -0.102, nr:  0.96, nz: -0.28, s:  1.0 }, // 0: outer bottom
       { r:  1.0, z:  0.102, nr:  0.96, nz:  0.28, s:  1.0 }, // 1: outer top
-      { r:  0.0, z:  0.102, nr:  0.00, nz:  1.00, s:  1.0 }, // 2: top ridge (inward)
-      { r: -1.0, z:  0.102, nr: -0.96, nz:  0.28, s: -1.0 }, // 3: inner top
-      { r: -1.0, z: -0.102, nr: -0.96, nz: -0.28, s: -1.0 }, // 4: inner bottom
-      { r:  0.0, z: -0.102, nr:  0.00, nz: -1.00, s: -1.0 }, // 5: bottom ridge (inward)
+      { r:  0.0, z:  0.102, nr:  0.15, nz:  0.99, s:  1.0 }, // 2: top ridge (right half)
+      { r:  0.0, z:  0.102, nr: -0.15, nz:  0.99, s: -1.0 }, // 3: top ridge (left half)
+      { r: -1.0, z:  0.102, nr: -0.96, nz:  0.28, s: -1.0 }, // 4: inner top
+      { r: -1.0, z: -0.102, nr: -0.96, nz: -0.28, s: -1.0 }, // 5: inner bottom
+      { r:  0.0, z: -0.102, nr: -0.15, nz: -0.99, s: -1.0 }, // 6: bottom ridge (left half)
+      { r:  0.0, z: -0.102, nr:  0.15, nz: -0.99, s:  1.0 }, // 7: bottom ridge (right half)
+    ];
+    // Connect only the 6 real faces (skip zero-width seam between 2-3 and 6-7)
+    const facePairs = [
+      [0, 1], // outer wall
+      [1, 2], // top-right half
+      [3, 4], // top-left half
+      [4, 5], // inner wall
+      [5, 6], // bottom-left half
+      [7, 0], // bottom-right half
     ];
     const segments = profile.length;
+    const facesPerSeg = facePairs.length;
 
     // Build each extrusion segment independently using its own exact direction vector.
     let totalSegs = 0;
@@ -314,7 +324,7 @@ export class GcodeViewer3D {
     if (totalSegs === 0) return { triangles: 0, vertices: 0 };
 
     const totalVerts = totalSegs * segments * 2;
-    const totalIndices = totalSegs * segments * 6;
+    const totalIndices = totalSegs * facesPerSeg * 6;
 
     const positions = new Float32Array(totalVerts * 3);
     const normals = new Float32Array(totalVerts * 3);
@@ -430,8 +440,9 @@ export class GcodeViewer3D {
           }
         }
 
-        for (let j = 0; j < segments; j++) {
-          const jNext = (j + 1) % segments;
+        for (let f = 0; f < facesPerSeg; f++) {
+          const j = facePairs[f][0];
+          const jNext = facePairs[f][1];
           const v0 = baseVertex + j;
           const v1 = baseVertex + jNext;
           const v2 = baseVertex + segments + j;
