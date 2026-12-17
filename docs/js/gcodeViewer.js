@@ -296,17 +296,20 @@ export class GcodeViewer3D {
     const layerH = 0.32;
     const halfH = layerH * 0.5;
 
-    // Pre-calculate total vertices & indices for zero-GC TypedArray allocation
-    let totalVerts = 0;
-    let totalIndices = 0;
+    // Build each extrusion segment independently using its own exact direction vector.
+    // This completely eliminates 90-degree corner twisting and inner-wall bleed-through
+    // on long straight walls (like flat vase backs).
+    let totalSegs = 0;
     for (let p = 0; p < paths.length; p++) {
       const nPts = paths[p].widths.length;
       if (nPts < 2) continue;
-      totalVerts += nPts * segments;
-      totalIndices += (nPts - 1) * segments * 6;
+      totalSegs += (nPts - 1);
     }
 
-    if (totalVerts === 0) return { triangles: 0, vertices: 0 };
+    if (totalSegs === 0) return { triangles: 0, vertices: 0 };
+
+    const totalVerts = totalSegs * segments * 2;
+    const totalIndices = totalSegs * segments * 6;
 
     const positions = new Float32Array(totalVerts * 3);
     const normals = new Float32Array(totalVerts * 3);
@@ -337,24 +340,17 @@ export class GcodeViewer3D {
       const nPts = widths.length;
       if (nPts < 2) continue;
 
-      const baseVertex = vCursor;
+      for (let i = 0; i < nPts - 1; i++) {
+        const x0 = pts[i * 3];
+        const y0 = pts[i * 3 + 1];
+        const z0 = pts[i * 3 + 2];
+        const x1 = pts[(i + 1) * 3];
+        const y1 = pts[(i + 1) * 3 + 1];
+        const z1 = pts[(i + 1) * 3 + 2];
 
-      for (let i = 0; i < nPts; i++) {
-        const px = pts[i * 3];
-        const py = pts[i * 3 + 1];
-        const pz = pts[i * 3 + 2];
-
-        let dx, dy, dz;
-        if (i < nPts - 1) {
-          dx = pts[(i + 1) * 3] - px;
-          dy = pts[(i + 1) * 3 + 1] - py;
-          dz = pts[(i + 1) * 3 + 2] - pz;
-        } else {
-          dx = px - pts[(i - 1) * 3];
-          dy = py - pts[(i - 1) * 3 + 1];
-          dz = pz - pts[(i - 1) * 3 + 2];
-        }
-
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let dz = z1 - z0;
         const len = Math.hypot(dx, dy, dz);
         if (len >= 1e-4) {
           dx /= len; dy /= len; dz /= len;
@@ -385,67 +381,69 @@ export class GcodeViewer3D {
         }
 
         // Scale radius by sqrt(2) so +/- cos(45°) matches full extrusion width
-        let rad = widths[i] * 0.5 * Math.SQRT2;
+        const wAvg = 0.5 * (widths[i] + widths[i + 1]);
+        let rad = wAvg * 0.5 * Math.SQRT2;
         if (rad < 0.07) rad = 0.07;
         else if (rad > 0.56) rad = 0.56;
 
-        const P = Math.atan2(dy, dx);
+        const baseVertex = vCursor;
 
-        for (let j = 0; j < segments; j++) {
-          const rc = rad * cosA[j];
-          const hs = halfH * sinA[j];
+        // Emit start ring (k=0) and end ring (k=1) with identical frame -> zero twisting
+        for (let k = 0; k < 2; k++) {
+          const px = k === 0 ? x0 : x1;
+          const py = k === 0 ? y0 : y1;
+          const pz = k === 0 ? z0 : z1;
 
-          const offX = rx * rc + ux * hs;
-          const offY = ry * rc + uy * hs;
-          const offZ = rz * rc + uz * hs;
+          for (let j = 0; j < segments; j++) {
+            const rc = rad * cosA[j];
+            const hs = halfH * sinA[j];
 
-          const vx = px + offX;
-          const vy = py + offY;
-          const vz = pz + offZ;
+            const offX = rx * rc + ux * hs;
+            const offY = ry * rc + uy * hs;
+            const offZ = rz * rc + uz * hs;
 
-          if (vx < minX) minX = vx; if (vx > maxX) maxX = vx;
-          if (vy < minY) minY = vy; if (vy > maxY) maxY = vy;
-          if (vz < minZ) minZ = vz; if (vz > maxZ) maxZ = vz;
+            const vx = px + offX;
+            const vy = py + offY;
+            const vz = pz + offZ;
 
-          const v3 = vCursor * 3;
-          positions[v3] = vx;
-          positions[v3 + 1] = vy;
-          positions[v3 + 2] = vz;
+            if (vx < minX) minX = vx; if (vx > maxX) maxX = vx;
+            if (vy < minY) minY = vy; if (vy > maxY) maxY = vy;
+            if (vz < minZ) minZ = vz; if (vz > maxZ) maxZ = vz;
 
-          const nLen = Math.hypot(offX, offY, offZ) || 1.0;
-          normals[v3] = offX / nLen;
-          normals[v3 + 1] = offY / nLen;
-          normals[v3 + 2] = offZ / nLen;
+            const v3 = vCursor * 3;
+            positions[v3] = vx;
+            positions[v3 + 1] = vy;
+            positions[v3 + 2] = vz;
 
-          // Smooth horizontal wall normal (sign of cosA keeps inner vs outer side)
-          const sideSign = cosA[j] >= 0 ? 1.0 : -1.0;
-          const wallNx = rx * sideSign;
-          const wallNy = ry * sideSign;
-          flatNormals[v3] = wallNx;
-          flatNormals[v3 + 1] = wallNy;
-          flatNormals[v3 + 2] = 0.0;
+            const nLen = Math.hypot(offX, offY, offZ) || 1.0;
+            normals[v3] = offX / nLen;
+            normals[v3 + 1] = offY / nLen;
+            normals[v3 + 2] = offZ / nLen;
 
-          // Physical co-extrusion orientation: color depends on the world-space XY
-          // outward direction of the bead surface (not vertical Z angle around the bead).
-          const v2 = vCursor * 2;
-          nozzleVecs[v2] = wallNx;
-          nozzleVecs[v2 + 1] = wallNy;
+            const sideSign = cosA[j] >= 0 ? 1.0 : -1.0;
+            const wallNx = rx * sideSign;
+            const wallNy = ry * sideSign;
+            flatNormals[v3] = wallNx;
+            flatNormals[v3 + 1] = wallNy;
+            flatNormals[v3 + 2] = 0.0;
 
-          pathTangents[v2] = dx;
-          pathTangents[v2 + 1] = dy;
+            const v2 = vCursor * 2;
+            nozzleVecs[v2] = wallNx;
+            nozzleVecs[v2 + 1] = wallNy;
 
-          vCursor++;
+            pathTangents[v2] = dx;
+            pathTangents[v2 + 1] = dy;
+
+            vCursor++;
+          }
         }
-      }
 
-      for (let i = 0; i < nPts - 1; i++) {
-        const idxStart = baseVertex + i * segments;
         for (let j = 0; j < segments; j++) {
           const jNext = (j + 1) % segments;
-          const v0 = idxStart + j;
-          const v1 = idxStart + jNext;
-          const v2 = idxStart + segments + j;
-          const v3 = idxStart + segments + jNext;
+          const v0 = baseVertex + j;
+          const v1 = baseVertex + jNext;
+          const v2 = baseVertex + segments + j;
+          const v3 = baseVertex + segments + jNext;
 
           indices[iCursor++] = v0;
           indices[iCursor++] = v1;
