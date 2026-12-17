@@ -108,7 +108,7 @@ function hexToRgb(hex) {
 
 const state = {
   lang: 'en',
-  theme: 'dark',
+  theme: 'light',
   mode: 'Dual',
   material: 'Silk',
   colors: [[255, 0, 255], [100, 149, 237], [0, 255, 0]],
@@ -133,7 +133,6 @@ const elStatusStats = document.getElementById('status-stats');
 const elPieCanvas = document.getElementById('pie-canvas');
 const elRotSlider = document.getElementById('rot-slider');
 const elRotVal = document.getElementById('rot-val');
-const elMatSelect = document.getElementById('mat-select');
 const elBrightSlider = document.getElementById('bright-slider');
 const elBrightVal = document.getElementById('bright-val');
 const elColorsWrap = document.getElementById('colors-wrap');
@@ -162,7 +161,7 @@ function syncViewer() {
 function drawPiePreview() {
   const ctx = elPieCanvas.getContext('2d');
   const dpr = window.devicePixelRatio || 1;
-  const cssSize = 112;
+  const cssSize = 92;
   if (elPieCanvas.width !== cssSize * dpr) {
     elPieCanvas.width = cssSize * dpr;
     elPieCanvas.height = cssSize * dpr;
@@ -204,8 +203,8 @@ function drawPiePreview() {
 
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = state.theme === 'dark' ? 'rgba(255,255,255,0.45)' : 'rgba(15,23,42,0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = state.theme === 'dark' ? 'rgba(255,255,255,0.32)' : 'rgba(24,24,27,0.28)';
   ctx.stroke();
 }
 
@@ -227,6 +226,10 @@ function renderColorPickers() {
     const hexTxt = document.createElement('code');
     hexTxt.textContent = rgbToHex(state.colors[i]).toUpperCase();
 
+    const swatchWrap = document.createElement('span');
+    swatchWrap.className = 'color-swatch-wrap';
+    swatchWrap.style.background = rgbToHex(state.colors[i]);
+
     const inp = document.createElement('input');
     inp.type = 'color';
     inp.value = rgbToHex(state.colors[i]);
@@ -234,12 +237,14 @@ function renderColorPickers() {
     inp.addEventListener('input', (e) => {
       state.colors[i] = hexToRgb(e.target.value);
       hexTxt.textContent = e.target.value.toUpperCase();
+      swatchWrap.style.background = e.target.value;
       drawPiePreview();
       syncViewer();
     });
 
+    swatchWrap.appendChild(inp);
     inputWrap.appendChild(hexTxt);
-    inputWrap.appendChild(inp);
+    inputWrap.appendChild(swatchWrap);
     row.appendChild(span);
     row.appendChild(inputWrap);
     elColorsWrap.appendChild(row);
@@ -415,14 +420,19 @@ function init() {
     if (picker) picker.click();
   });
 
-  // Material & brightness
-  elMatSelect.addEventListener('change', () => {
-    state.material = elMatSelect.value;
-    syncViewer();
+  // Material chips & brightness
+  document.querySelectorAll('.mat-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.material = btn.dataset.mat;
+      document.querySelectorAll('.mat-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.mat === state.material);
+      });
+      syncViewer();
+    });
   });
   elBrightSlider.addEventListener('input', () => {
     state.brightness = Number(elBrightSlider.value) / 100;
-    elBrightVal.textContent = `${state.brightness.toFixed(2)}x`;
+    elBrightVal.textContent = `${state.brightness.toFixed(2)}×`;
     syncViewer();
   });
 

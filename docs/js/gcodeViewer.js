@@ -119,7 +119,7 @@ export class GcodeViewer3D {
     this.modelBounds = null;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0d1117);
+    this.scene.background = new THREE.Color(0xf4f5f7);
 
     const width = container.clientWidth || 800;
     const height = container.clientHeight || 600;
@@ -178,15 +178,21 @@ export class GcodeViewer3D {
     const group = new THREE.Group();
 
     // 250x250 build plate grid on XY plane (Z=0), origin at (0,0,0)
-    const grid = new THREE.GridHelper(250, 25, 0x3b4859, 0x1e2633);
-    grid.rotation.x = Math.PI / 2;
-    grid.position.set(125, 125, -0.05);
-    group.add(grid);
+    this.gridLight = new THREE.GridHelper(250, 25, 0xb8bec8, 0xdce0e6);
+    this.gridLight.rotation.x = Math.PI / 2;
+    this.gridLight.position.set(125, 125, -0.05);
+    group.add(this.gridLight);
+
+    this.gridDark = new THREE.GridHelper(250, 25, 0x383b42, 0x22242a);
+    this.gridDark.rotation.x = Math.PI / 2;
+    this.gridDark.position.set(125, 125, -0.05);
+    this.gridDark.visible = false;
+    group.add(this.gridDark);
 
     // Subtle build plate border
     const borderGeo = new THREE.EdgesGeometry(new THREE.PlaneGeometry(250, 250));
-    const borderMat = new THREE.LineBasicMaterial({ color: 0x475569 });
-    const border = new THREE.LineSegments(borderGeo, borderMat);
+    this.borderMat = new THREE.LineBasicMaterial({ color: 0x9ca3af });
+    const border = new THREE.LineSegments(borderGeo, this.borderMat);
     border.position.set(125, 125, -0.02);
     group.add(border);
 
@@ -210,9 +216,15 @@ export class GcodeViewer3D {
 
   setTheme(theme) {
     if (theme === 'light') {
-      this.scene.background = new THREE.Color(0xeef2f7);
+      this.scene.background = new THREE.Color(0xf4f5f7);
+      if (this.gridLight) this.gridLight.visible = true;
+      if (this.gridDark) this.gridDark.visible = false;
+      if (this.borderMat) this.borderMat.color.setHex(0x9ca3af);
     } else {
-      this.scene.background = new THREE.Color(0x0d1117);
+      this.scene.background = new THREE.Color(0x141517);
+      if (this.gridLight) this.gridLight.visible = false;
+      if (this.gridDark) this.gridDark.visible = true;
+      if (this.borderMat) this.borderMat.color.setHex(0x4b5563);
     }
   }
 
