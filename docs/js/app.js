@@ -1,5 +1,5 @@
-import { parseGcodeText } from './gcodeParser.js?v=5';
-import { GcodeViewer3D } from './gcodeViewer.js?v=5';
+import { parseGcodeText } from './gcodeParser.js?v=6';
+import { GcodeViewer3D } from './gcodeViewer.js?v=6';
 
 const PRESETS = {
   Single: [
@@ -112,7 +112,7 @@ const state = {
   mode: 'Dual',
   material: 'Silk',
   colors: [[255, 0, 255], [100, 149, 237], [0, 255, 0]],
-  rotation: 90,
+  rotation: 0,
   brightness: 1.0,
   minZ: 0,
   maxZ: 100,

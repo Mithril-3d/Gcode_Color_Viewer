@@ -413,14 +413,17 @@ export class GcodeViewer3D {
 
           // Smooth horizontal wall normal (sign of cosA keeps inner vs outer side)
           const sideSign = cosA[j] >= 0 ? 1.0 : -1.0;
-          flatNormals[v3] = rx * sideSign;
-          flatNormals[v3 + 1] = ry * sideSign;
+          const wallNx = rx * sideSign;
+          const wallNy = ry * sideSign;
+          flatNormals[v3] = wallNx;
+          flatNormals[v3 + 1] = wallNy;
           flatNormals[v3 + 2] = 0.0;
 
-          const aNozzle = P - Math.PI * 0.5 + angA[j];
+          // Physical co-extrusion orientation: color depends on the world-space XY
+          // outward direction of the bead surface (not vertical Z angle around the bead).
           const v2 = vCursor * 2;
-          nozzleVecs[v2] = Math.cos(aNozzle);
-          nozzleVecs[v2 + 1] = Math.sin(aNozzle);
+          nozzleVecs[v2] = wallNx;
+          nozzleVecs[v2 + 1] = wallNy;
 
           pathTangents[v2] = dx;
           pathTangents[v2 + 1] = dy;
