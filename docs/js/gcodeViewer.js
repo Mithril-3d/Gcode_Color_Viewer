@@ -10,14 +10,17 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const VERTEX_SHADER = /* glsl */ `
   attribute vec2 aNozzleVec;
   attribute vec2 aPathTangent;
+  attribute vec3 aFlatNormal;
 
   varying vec3 vNormalEye;
+  varying vec3 vFlatNormalEye;
   varying vec3 vTangentEye;
   varying vec2 vNozzleVec;
   varying float vWorldZ;
 
   void main() {
     vNormalEye = normalize(normalMatrix * normal);
+    vFlatNormalEye = normalize(normalMatrix * aFlatNormal);
 
     vec3 pathTangent = normalize(vec3(aPathTangent.x, aPathTangent.y, 0.0));
     vTangentEye = normalize(normalMatrix * pathTangent);
@@ -40,6 +43,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform float uMaxZ;
 
   varying vec3 vNormalEye;
+  varying vec3 vFlatNormalEye;
   varying vec3 vTangentEye;
   varying vec2 vNozzleVec;
   varying float vWorldZ;
@@ -70,10 +74,14 @@ const FRAGMENT_SHADER = /* glsl */ `
       }
     }
 
-    vec3 n = normalize(vNormalEye);
-    if (!gl_FrontFacing) n = -n;
+    // Distance-adaptive anti-moire: when a single screen pixel spans a large fraction
+    // of the 0.2mm layer pitch, blend bead normal toward the smooth horizontal wall normal.
+    float pixelZ = fwidth(vWorldZ);
+    float moireBlend = smoothstep(0.035, 0.16, pixelZ);
+    vec3 nRaw = normalize(mix(normalize(vNormalEye), normalize(vFlatNormalEye), moireBlend));
+    vec3 n = gl_FrontFacing ? nRaw : -nRaw;
 
-    vec3 l = normalize(vec3(0.5, 0.5, 1.0));
+    vec3 l = normalize(vec3(0.45, 0.5, 1.0));
     vec3 v = vec3(0.0, 0.0, 1.0);
     float diff = max(dot(n, l), 0.0);
 
@@ -82,28 +90,28 @@ const FRAGMENT_SHADER = /* glsl */ `
       vec3 h = normalize(l + v);
       float dotTH = dot(normalize(vTangentEye), h);
       float sinTH = sqrt(max(1.0 - dotTH * dotTH, 0.0));
-      float spec = pow(sinTH, 64.0) * 1.5;
+      float spec = pow(sinTH, 48.0) * 1.35;
 
-      vec3 highlightColor = mix(vec3(1.0), baseColor + vec3(0.6), 0.3);
-      vec3 finalColor = baseColor * (0.3 + diff * 0.7) * uBrightness
+      vec3 highlightColor = mix(vec3(1.0), baseColor + vec3(0.55), 0.35);
+      vec3 finalColor = baseColor * (0.40 + diff * 0.60) * uBrightness
                       + highlightColor * spec * uBrightness;
-      finalColor = finalColor / (1.0 + finalColor * 0.2);
+      finalColor = finalColor / (1.0 + finalColor * 0.22);
       gl_FragColor = vec4(finalColor, 1.0);
     } else if (uMaterial == 2) {
       // Matte
-      vec3 finalColor = baseColor * (0.55 + diff * 0.45) * uBrightness;
+      vec3 finalColor = baseColor * (0.58 + diff * 0.42) * uBrightness;
       gl_FragColor = vec4(finalColor, 1.0);
     } else if (uMaterial == 3) {
       // Transparent
       vec3 h = normalize(l + v);
       float spec = pow(max(dot(n, h), 0.0), 32.0) * 0.4;
-      vec3 finalColor = baseColor * (0.3 + diff * 0.7) * uBrightness + vec3(spec);
+      vec3 finalColor = baseColor * (0.35 + diff * 0.65) * uBrightness + vec3(spec);
       gl_FragColor = vec4(finalColor, 0.42);
     } else {
       // Normal PLA
       vec3 h = normalize(l + v);
       float spec = pow(max(dot(n, h), 0.0), 16.0) * 0.2;
-      vec3 finalColor = baseColor * (0.3 + diff * 0.7) * uBrightness + vec3(spec);
+      vec3 finalColor = baseColor * (0.38 + diff * 0.62) * uBrightness + vec3(spec);
       gl_FragColor = vec4(finalColor, 1.0);
     }
   }
@@ -297,6 +305,7 @@ export class GcodeViewer3D {
 
     const positions = new Float32Array(totalVerts * 3);
     const normals = new Float32Array(totalVerts * 3);
+    const flatNormals = new Float32Array(totalVerts * 3);
     const nozzleVecs = new Float32Array(totalVerts * 2);
     const pathTangents = new Float32Array(totalVerts * 2);
     const indices = new Uint32Array(totalIndices);
@@ -402,6 +411,12 @@ export class GcodeViewer3D {
           normals[v3 + 1] = offY / nLen;
           normals[v3 + 2] = offZ / nLen;
 
+          // Smooth horizontal wall normal (sign of cosA keeps inner vs outer side)
+          const sideSign = cosA[j] >= 0 ? 1.0 : -1.0;
+          flatNormals[v3] = rx * sideSign;
+          flatNormals[v3 + 1] = ry * sideSign;
+          flatNormals[v3 + 2] = 0.0;
+
           const aNozzle = P - Math.PI * 0.5 + angA[j];
           const v2 = vCursor * 2;
           nozzleVecs[v2] = Math.cos(aNozzle);
@@ -436,6 +451,7 @@ export class GcodeViewer3D {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    geometry.setAttribute('aFlatNormal', new THREE.BufferAttribute(flatNormals, 3));
     geometry.setAttribute('aNozzleVec', new THREE.BufferAttribute(nozzleVecs, 2));
     geometry.setAttribute('aPathTangent', new THREE.BufferAttribute(pathTangents, 2));
     geometry.setIndex(new THREE.BufferAttribute(indices, 1));

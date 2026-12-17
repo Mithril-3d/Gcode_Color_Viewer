@@ -1,5 +1,5 @@
-import { parseGcodeText } from './gcodeParser.js?v=4';
-import { GcodeViewer3D } from './gcodeViewer.js?v=4';
+import { parseGcodeText } from './gcodeParser.js?v=5';
+import { GcodeViewer3D } from './gcodeViewer.js?v=5';
 
 const PRESETS = {
   Single: [
