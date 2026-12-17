@@ -286,20 +286,20 @@ export class GcodeViewer3D {
       return { triangles: 0, vertices: 0 };
     }
 
-    // 8-vertex split-ridge bead profile:
-    // - Outer/inner walls span z = [-0.102, +0.102] at r = +/-1.0 (overlaps 0.20mm pitch by 0.004mm)
+    // 8-vertex split-ridge bead profile (normalized z in [-1, +1] scaled by per-segment halfH):
+    // - Outer/inner walls span z = [-1, +1] at r = +/-1.0 (overlaps layer pitch by 2% so zero white gaps)
     // - Top and bottom ridges at r = 0 are split into separate right (s=+1) and left (s=-1)
     //   vertices so every single bead splits cleanly into 2 colors when viewed from underneath/above
     //   and top/bottom caps never intersect or Z-fight with the outer walls.
     const profile = [
-      { r:  1.0, z: -0.102, nr:  0.96, nz: -0.28, s:  1.0 }, // 0: outer bottom
-      { r:  1.0, z:  0.102, nr:  0.96, nz:  0.28, s:  1.0 }, // 1: outer top
-      { r:  0.0, z:  0.102, nr:  0.15, nz:  0.99, s:  1.0 }, // 2: top ridge (right half)
-      { r:  0.0, z:  0.102, nr: -0.15, nz:  0.99, s: -1.0 }, // 3: top ridge (left half)
-      { r: -1.0, z:  0.102, nr: -0.96, nz:  0.28, s: -1.0 }, // 4: inner top
-      { r: -1.0, z: -0.102, nr: -0.96, nz: -0.28, s: -1.0 }, // 5: inner bottom
-      { r:  0.0, z: -0.102, nr: -0.15, nz: -0.99, s: -1.0 }, // 6: bottom ridge (left half)
-      { r:  0.0, z: -0.102, nr:  0.15, nz: -0.99, s:  1.0 }, // 7: bottom ridge (right half)
+      { r:  1.0, z: -1.0, nr:  0.96, nz: -0.28, s:  1.0 }, // 0: outer bottom
+      { r:  1.0, z:  1.0, nr:  0.96, nz:  0.28, s:  1.0 }, // 1: outer top
+      { r:  0.0, z:  1.0, nr:  0.15, nz:  0.99, s:  1.0 }, // 2: top ridge (right half)
+      { r:  0.0, z:  1.0, nr: -0.15, nz:  0.99, s: -1.0 }, // 3: top ridge (left half)
+      { r: -1.0, z:  1.0, nr: -0.96, nz:  0.28, s: -1.0 }, // 4: inner top
+      { r: -1.0, z: -1.0, nr: -0.96, nz: -0.28, s: -1.0 }, // 5: inner bottom
+      { r:  0.0, z: -1.0, nr: -0.15, nz: -0.99, s: -1.0 }, // 6: bottom ridge (left half)
+      { r:  0.0, z: -1.0, nr:  0.15, nz: -0.99, s:  1.0 }, // 7: bottom ridge (right half)
     ];
     // Connect only the 6 real faces (skip zero-width seam between 2-3 and 6-7)
     const facePairs = [
@@ -342,6 +342,7 @@ export class GcodeViewer3D {
     for (let p = 0; p < paths.length; p++) {
       const pts = paths[p].points;
       const widths = paths[p].widths;
+      const heights = paths[p].heights;
       const nPts = widths.length;
       if (nPts < 2) continue;
 
@@ -387,7 +388,10 @@ export class GcodeViewer3D {
         const wAvg = 0.5 * (widths[i] + widths[i + 1]);
         let rad = wAvg * 0.5;
         if (rad < 0.05) rad = 0.05;
-        else if (rad > 0.4) rad = 0.4;
+        else if (rad > 2.5) rad = 2.5;
+
+        const hAvg = heights ? 0.5 * (heights[i] + heights[i + 1]) : 0.2;
+        const halfH = Math.max(0.03, Math.min(2.0, hAvg * 0.51));
 
         const baseVertex = vCursor;
 
@@ -400,7 +404,7 @@ export class GcodeViewer3D {
           for (let j = 0; j < segments; j++) {
             const pf = profile[j];
             const rc = rad * pf.r;
-            const hs = pf.z;
+            const hs = halfH * pf.z;
 
             const vx = px + rx * rc + ux * hs;
             const vy = py + ry * rc + uy * hs;

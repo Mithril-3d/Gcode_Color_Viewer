@@ -15,11 +15,14 @@ export function parseGcodeText(text) {
   const allPaths = [];
   let currentPoints = [];
   let currentWidths = [];
+  let currentHeights = [];
 
   let isExtruding = false;
   let relativeE = false;
   let relativePos = false;
   let currentType = 'Normal';
+  let currentLayerH = 0.2;
+  let commentWidth = null;
 
   let minZ = Infinity;
   let maxZ = -Infinity;
@@ -30,11 +33,13 @@ export function parseGcodeText(text) {
       allPaths.push({
         points: new Float32Array(currentPoints),
         widths: new Float32Array(currentWidths),
+        heights: new Float32Array(currentHeights),
       });
       totalPoints += currentWidths.length;
     }
     currentPoints = [];
     currentWidths = [];
+    currentHeights = [];
     isExtruding = false;
   };
 
@@ -46,8 +51,15 @@ export function parseGcodeText(text) {
     if (trimmed.charCodeAt(0) === 59) { // ';'
       if (trimmed.startsWith(';TYPE:')) {
         currentType = trimmed.slice(6).trim();
+      } else if (trimmed.startsWith(';HEIGHT:')) {
+        const h = parseFloat(trimmed.slice(8).trim());
+        if (!Number.isNaN(h) && h > 0.02 && h < 5.0) currentLayerH = h;
+      } else if (trimmed.startsWith(';WIDTH:')) {
+        const w = parseFloat(trimmed.slice(7).trim());
+        if (!Number.isNaN(w) && w > 0.05 && w < 6.0) commentWidth = w;
       } else if (trimmed.startsWith(';LAYER_CHANGE')) {
         currentType = 'Normal';
+        commentWidth = null;
       }
       continue;
     }
@@ -191,15 +203,27 @@ export function parseGcodeText(text) {
     }
 
     if (eDiff > 0.0001 && dist > 0.0001) {
-      let width = (eDiff * 2.405) / (dist * 0.2);
-      if (width < 0.2) width = 0.2;
-      else if (width > 0.8) width = 0.8;
+      // Cross-sectional area of 1.75mm filament = pi * (1.75/2)^2 = 2.40528 mm^2
+      const area = (eDiff * 2.40528) / dist;
+      let h = currentLayerH;
+      let width = commentWidth !== null ? commentWidth : area / h;
+      // For thick / over-extruded paths (e.g. 2.0mm thick BraidExplorer G-code where ;HEIGHT:0.20
+      // is nominal layer pitch but extrusion volume is ~5x normal), keep the true width (area/h)
+      // while giving the bead realistic vertical thickness so it doesn't render paper-thin.
+      if (commentWidth === null && width > h * 3.0) {
+        h = Math.max(h, Math.min(width * 0.4, Math.sqrt(area)));
+      }
+      if (width < 0.1) width = 0.1;
+      else if (width > 5.0) width = 5.0;
+      if (h < 0.05) h = 0.05;
+      else if (h > 4.0) h = 4.0;
 
       if (newZ >= 0.1 && currentType !== 'Custom') {
         if (!isExtruding) {
           if (currentPoints.length > 0) flushPath();
           currentPoints.push(currentX, currentY, currentZ);
           currentWidths.push(width);
+          currentHeights.push(h);
           isExtruding = true;
           if (currentZ < minZ) minZ = currentZ;
           if (currentZ > maxZ) maxZ = currentZ;
@@ -214,10 +238,12 @@ export function parseGcodeText(text) {
             const iy = cy + r * Math.sin(ang);
             currentPoints.push(ix, iy, currentZ);
             currentWidths.push(width);
+            currentHeights.push(h);
           }
         } else {
           currentPoints.push(newX, newY, newZ);
           currentWidths.push(width);
+          currentHeights.push(h);
           if (newZ < minZ) minZ = newZ;
           if (newZ > maxZ) maxZ = newZ;
         }
