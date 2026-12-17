@@ -21,4 +21,4 @@ ENV/
 icons/
 generate_icon.py
 generate_icons.py
-docs/
+docs/*.md
