@@ -22,3 +22,8 @@ icons/
 generate_icon.py
 generate_icons.py
 docs/*.md
+
+# Exclude local scratch / test files
+新しいフォルダー/
+docs/samples/test_gcode.gcode
+
